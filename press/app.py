@@ -41,13 +41,18 @@ NAME = "Stop Looking at my Computer News"
 AUTHOR = "Neiil Apshankar"
 LINKEDIN_URL = "https://www.linkedin.com/in/neiil-apshankar/"     # LINKEDIN_URL in the app's Secrets overrides it
 ET = ZoneInfo("America/New_York")
-NEWS_TTL, SPORTS_TTL = 20 * 60, 10 * 60        # SPORTS_TTL: league news, quotes, tables (scores: sports.Scores)
+NEWS_TTL, SPORTS_TTL = 20 * 60, 10 * 60        # SPORTS_TTL: league headlines and quotes (scores: press/scores.js)
 SEALED_FILE = ROOT / "data" / "findings.json"                              # published each night, sealed
 LOCAL_FILES = (ROOT / "data" / "markets.json", ROOT / "data" / "backtests" / "markets.json")   # on the home machine
 NAV_SECTIONS = [s for s in SECTIONS if s not in ("Sports", "Social")]
 BRIEF = 5
 ALL_SPORTS = "All sports"
 PAGES: dict = {}
+SCORES_JS = ROOT / "press" / "scores.js"
+# Scores and tables are drawn by the reader's browser from ESPN (press/scores.js) only when PRESS_SCORES=browser:
+# ESPN blocks cloud servers, and whether to read its unofficial API from readers' browsers instead is the owner's
+# call (asked 2026-12-06). Off: the sports page shows headlines and quotes only.
+SCORES_ON = __import__("os").environ.get("PRESS_SCORES", "") == "browser" and SCORES_JS.exists()
 MADE_BY = "Neiil built and developed for critical economy insights"
 GUIDE = {   # what each page has, shown on the front page and under each page's title
     "Front page": ("", "Today's top stories, the economy in plain words, and what's coming up in the weeks ahead"),
@@ -58,7 +63,8 @@ GUIDE = {   # what each page has, shown on the front page and under each page's 
     "Science & health": ("", "Discoveries, medicine, climate, and health-care shares"),
     "Ideas": ("", "Essays and explainers worth your time"),
     "Entertainment": ("", "Movies, music, books, art and TV"),
-    "Sports": ("", "Recaps, scores, top performers, quotes and a week of upcoming games for every major league"),
+    "Sports": ("", "Recaps, scores, top performers, quotes and a week of upcoming games for every major league" if SCORES_ON
+               else "The latest headlines and what people said, for every major league"),
     "Markets": ("", "The economy's vital signs, explained, and every market against its last three years"),
 }
 
@@ -277,53 +283,10 @@ def edition() -> Edition:
     return build()
 
 
-@st.cache_resource(show_spinner=False)
-def scores() -> sports.Scores:
-    """One copy of every league's scores for everyone reading, kept by sports.fresh_until's rules (a game in
-    progress is read again every 25 seconds), never by the slow news cache."""
-    return sports.Scores()
-
-
-def boards(names) -> dict[str, sports.Board]:
-    names, keep = list(names), scores()
-    with ThreadPoolExecutor(len(names)) as pool:
-        return dict(zip(names, pool.map(keep.get, names)))
-
-
-def pace(bs: dict[str, sports.Board]) -> int:
-    """Seconds between the scoreboard's own refreshes: 30 while any game is on or about to start, else 5 minutes."""
-    now = datetime.now(timezone.utc)
-    return min(sports.refresh_every(b.games, now) for b in bs.values())
-
-
-def keep_pace(bs: dict[str, sports.Board], every: int) -> None:
-    """A scoreboard's refresh interval is set when the page runs, so when the first game starts or the last one
-    ends, run the page again to switch between the live and the calm pace."""
-    if pace(bs) != every:
-        st.rerun(scope="app")
-
-
-def pace_note(bs: dict[str, sports.Board], every: int) -> str:
-    live = [b for b in bs.values() if any(g.state == "in" for g in b.games)]
-    times = [b.fetched for b in (live or bs.values()) if b.fetched]
-    when = (f"{min(times).astimezone(ET):%I:%M:%S %p}".lstrip("0") + " ET") if times else "not yet"
-    if live:
-        text = f"Live scores from ESPN, updated {when}. They update on their own every {every} seconds."
-    elif every == sports.PAGE_LIVE:
-        text = f"Scores from ESPN, updated {when}. A game is about to start: scores update on their own every {every} seconds."
-    else:
-        text = f"Scores from ESPN, updated {when}. They go live on their own when a game starts."
-    return f'<div class="x pace{" on" if live else ""}">{esc(text)}</div>'
-
-
-def _league_data(name: str, tables: bool = True) -> dict:
-    """The slow parts of a league: news, quotes and tables (the scores are kept apart, see scores())."""
-    out = {"tables": {}, "news": [], "quotes": []}
-    if tables:
-        try:
-            out["tables"] = sports.standings(name)
-        except Exception:
-            pass
+def _league_data(name: str) -> dict:
+    """The slow parts of a league, read on the server: its latest headlines and what people said (the scores and
+    tables are read by the reader's browser, see scoreboard())."""
+    out = {"news": [], "quotes": []}
     try:
         out["news"] = sports.news(name)
         out["quotes"] = sports.quotes(out["news"])
@@ -340,7 +303,7 @@ def league(name: str) -> dict:
 @st.cache_data(ttl=SPORTS_TTL, show_spinner="Getting every league's news…")
 def overview() -> dict:
     with ThreadPoolExecutor(len(sports.LEAGUES)) as pool:
-        return dict(zip(sports.LEAGUES, pool.map(lambda name: _league_data(name, tables=False), sports.LEAGUES)))
+        return dict(zip(sports.LEAGUES, pool.map(_league_data, sports.LEAGUES)))
 
 
 def markets() -> dict | None:
@@ -720,178 +683,48 @@ def section_page(name: str):
 
 # ---- sports ---------------------------------------------------------------------------------
 
-def game_state(g: sports.Game) -> tuple[str, str]:
-    """(badge, words): ('LIVE', '4th quarter · 8:20'), ('FINAL', 'Overtime · Sat, Nov 21'), ('POSTPONED', 'Sun, Nov 29'),
-    or for a game still to come no badge and its start time ('Mon, Nov 23 · 11:30 AM ET')."""
-    start = g.start.astimezone(ET) if g.start else None
-    day = f"{start:%a, %b} {start.day}" if start else ""
-    if g.state == "in":
-        return "LIVE", sports.live_detail(g)
-    if g.state == "post":
-        if g.status_name in sports.CALLED_OFF:
-            return sports.CALLED_OFF[g.status_name], day
-        how = sports.final_detail(g)
-        return "FINAL", " · ".join(x for x in (how[:1].upper() + how[1:], day) if x)
-    if not start:
-        return "", g.status
-    if g.tbd:
-        return "", f"{day} · time to be set"
-    return "", f"{day} · {start:%I:%M %p}".replace(" 0", " ") + " ET"
+FRAME_CSS = """<style>
+html, body { margin: 0; padding: 0; background: var(--bg); }
+#scores { padding: 2px 2px 6px; }
+.cols { display: grid; grid-template-columns: 1fr 1fr; gap: 0 1rem; align-items: start; }
+@media (max-width: 760px) { .cols { grid-template-columns: 1fr; } }
+.soft { color: var(--soft); } .acc { color: var(--accent) !important; }
+.section-h:first-child { margin-top: .2rem; }
+</style>"""
 
 
-def _when(g: sports.Game) -> str:
-    """The game's state as a badge (LIVE, FINAL, POSTPONED) and words, as HTML."""
-    badge, words = game_state(g)
-    cls = {"LIVE": " live", "FINAL": ""}.get(badge, " off")
-    return (f'<span class="badge{cls}">{esc(badge)}</span>' if badge else "") + esc(words)
+def scoreboard(mode: str, league: str = "", news: dict | None = None) -> None:
+    """Scores, results, fixtures ("all" or "league") or league tables ("tables"), drawn by the reader's browser from
+    ESPN's public scoreboard API (press/scores.js), in a frame that grows with what it shows. The server never
+    reads ESPN: ESPN refuses cloud servers but lets any web page read its scoreboard."""
+    cfg = {"mode": mode, "league": league, "leagues": sports.browser_config(), "news": news or {}}
+    data = json.dumps(cfg, ensure_ascii=False).replace("</", "<\\/")
+    st.iframe(f'{CSS}{FRAME_CSS}<div id="scores" class="x"></div><script>window.SCORES_CONFIG = {data};</script>'
+              f'<script>{SCORES_JS.read_text()}</script>', height="content")
 
 
-def _soccer(g: sports.Game) -> bool:
-    return sports.LEAGUES[g.league][1] == "soccer"
+def news_for_browser(stories: list[Story]) -> list[dict]:
+    """Headlines for the all-sports panels, as plain text (the script escapes it)."""
+    return [{"title": s.title, "url": s.url, "summary": first_sentence(s.summary, 160),
+             "source": s.source + (f", {s.byline}" if s.byline and s.byline.lower() not in s.source.lower() else "")}
+            for s in stories]
 
 
-def game_card(g: sports.Game) -> str:
-    """One game: teams with logos, scores by period, ESPN's recap, the top performers with photos."""
-    a, b = (g.home, g.away) if _soccer(g) else (g.away, g.home)
-    pa, pb = (g.periods[1], g.periods[0]) if g.periods and _soccer(g) else (g.periods or ([], []))
-    def row(side, per):
-        return (f'<div class="row{" win" if side.winner else ""}">{img(side.logo) or "<span></span>"}'
-                f'<span>{esc(side.name)}<span class="rec">{esc(side.record)}</span></span>'
-                f'<span class="per">{esc(" ".join(per)) if g.state != "pre" else ""}</span>'
-                f'<span class="sc">{esc(side.score) if g.state != "pre" else ""}</span></div>')
-    recap = ""
-    if g.recap_title or g.recap:
-        text = nodash(g.recap.replace("...", "…"))
-        recap = f'<div class="recap"><b>{esc(nodash(g.recap_title))}</b>{esc(text)} <span class="cred">(ESPN recap)</span></div>'
-    stars = ""
-    if g.standouts and g.state != "pre":
-        faces = g.faces + [""] * len(g.standouts)
-        stars = '<div class="stars">' + "".join(
-            f'<span class="star">{img(f) or ""}{esc(s)}</span>' for s, f in zip(g.standouts[:4], faces)) + "</div>"
-    label = "Preview" if g.state == "pre" else "Box score"
-    link = f'<div class="links"><a href="{url(g.link)}" target="_blank">{label} on ESPN</a></div>' if g.link else ""
-    venue = f'<span class="venue">{esc(g.venue)}</span>' if g.venue else ""
-    event = f'<span class="venue">{esc(g.event)}</span>' if g.event else ""
-    cls = {"in": " live", "pre": " pre"}.get(g.state, "")
-    return (f'<div class="x gc{cls}"><div class="top"><span class="when">{_when(g)}</span>{venue}{event}</div>'
-            f'{row(a, pa)}{row(b, pb)}{recap}{stars}{link}</div>')
-
-
-def by_day(games: list[sports.Game]) -> str:
-    """Upcoming games under a date heading for each day."""
-    out, last = [], None
-    for g in games:
-        d = g.start.astimezone(ET).date() if g.start else None
-        if d != last:
-            out.append(f'<div class="x day">{d:%A, %B} {d.day}</div>' if d else '<div class="x day">Date to be set</div>')
-            last = d
-        out.append(game_card(g))
-    return "".join(out)
-
-
-def game_line(g: sports.Game) -> str:
-    """One line per game for the all-sports view, with team logos and a date."""
-    soccer = _soccer(g)
-    logo = img(g.home.logo if soccer else g.away.logo, "tl")
-    if g.state == "pre":
-        a, b = (g.home, g.away) if soccer else (g.away, g.home)
-        text = f'{esc(a.name)} {"v" if soccer else "at"} {esc(b.name)}'
-        sub = _when(g) + esc(" · " + g.event if g.event else "")
-    elif g.event:      # tennis: winner first, sets as 6-4 7-5
-        w, l = (g.away, g.home) if g.away.winner else (g.home, g.away)
-        sets = " ".join(f"{x}-{y}" for x, y in zip(w.score.split(), l.score.split()))
-        text = f'<b>{esc(w.name)}</b> {"beat" if g.state == "post" else "vs"} {esc(l.name)} {esc(sets)}'
-        sub = _when(g) + " · " + esc(g.event)
-    else:
-        a, b = (g.home, g.away) if soccer else (g.away, g.home)
-        name = lambda s: f"<b>{esc(s.name)}</b>" if s.winner else esc(s.name)
-        text = f'{name(a)} {esc(a.score)}, {name(b)} {esc(b.score)}'
-        sub = _when(g)
-        if g.recap_title:
-            sub += f'<br><span style="color:var(--soft)">{esc(nodash(g.recap_title))}</span>'
-        elif g.standouts:
-            sub += " · " + esc(" · ".join(g.standouts[:2]))
-    label = "preview" if g.state == "pre" else "box score"
-    link = f' · <a href="{url(g.link)}" target="_blank" style="color:var(--accent)">{label}</a>' if g.link else ""
-    return f'<div class="g">{logo}<div class="tx">{text}<small>{sub}{link}</small></div></div>'
-
-
-def table_html(rows: list[dict]) -> str:
-    if not rows:
-        return ""
-    cols = list(rows[0])
-    head = "".join(f"<th>{esc(c)}</th>" for c in cols)
-    body = "".join("<tr>" + "".join(f"<td>{esc(r[c])}</td>" for c in cols) + "</tr>" for r in rows)
-    return f'<div class="tw"><table class="x t"><tr>{head}</tr>{body}</table></div>'
-
-
-def _all_scores(every: int) -> None:
-    """Every league's panel: live games, results, what's next and the latest news. Runs again on its own (st.fragment)."""
-    bs = boards(sports.LEAGUES)
-    keep_pace(bs, every)
-    data, seen, panels = overview(), set(), []
-    st.markdown(pace_note(bs, every), unsafe_allow_html=True)
+def sports_panels(data: dict) -> None:
+    """Every league's latest headlines, in two columns (the view while scores are off)."""
+    panels, seen = [], set()
     for name, d in data.items():
-        live, done, upcoming = sports.split(bs[name].games, n=4)
-        news = [s for s in d["news"] if s.url not in seen][:3]
+        news = [s for s in d["news"] if s.url not in seen][:4]
         seen.update(s.url for s in news)
-        counts = " · ".join(x for x in (f"{len(live)} live" if live else "",
-                                        f"{len(done)} result{'s' * (len(done) != 1)} · {len(upcoming)} coming up"
-                                        if (done or upcoming) else "") if x)
-        logo = f'<span class="lgo">{img(sports.LOGOS.get(name, ""))}</span>' if sports.LOGOS.get(name) else ""
-        parts = [f'<div class="lh">{logo}<b>{esc(name)}</b><span>{esc(counts)}</span></div>']
-        if live:
-            parts += ['<div class="k">Live now</div>'] + [game_line(g) for g in live[:6]]
-        if done:
-            parts += ['<div class="k">Latest results</div>'] + [game_line(g) for g in done[:3]]
-        if upcoming:
-            parts += ['<div class="k">Coming up</div>'] + [game_line(g) for g in upcoming[:3]]
-        if news:
-            parts += ['<div class="k">The latest</div>'] + [
-                f'<div class="n"><a href="{url(s.url)}" target="_blank">{esc(s.title)}</a>'
-                f'<div>{esc(first_sentence(s.summary, 160))} {attribution(s)}</div></div>' for s in news]
-        if len(parts) == 1:
-            parts.append('<div class="g"><small>Nothing in the last two days or the week ahead.</small></div>')
-        panels.append(f'<div class="x lg">{"".join(parts)}</div>')
+        items = "".join(f'<div class="n"><a href="{url(s.url)}" target="_blank">{esc(s.title)}</a>'
+                        f'<div>{esc(first_sentence(s.summary, 160))} {attribution(s)} · {esc(ago(s.published))}</div></div>' for s in news)
+        body = (f'<div class="k">The latest</div>{items}' if items else
+                f'<div class="g"><small>No headlines in the last {sports.NEWS_DAYS} days: the season may be over or on a break.</small></div>')
+        panels.append(f'<div class="x lg"><div class="lh"><b>{esc(name)}</b></div>{body}</div>')
     cols = st.columns(2, gap="medium")
     for i, p in enumerate(panels):
         with cols[i % 2]:
             st.markdown(p, unsafe_allow_html=True)
-
-
-def refreshing(func, every: int, *args) -> None:
-    """Draw func(*args, every) as a part of the page that runs again on its own every `every` seconds."""
-    st.fragment(run_every=every)(func)(*args, every)
-
-
-def all_sports() -> None:
-    refreshing(_all_scores, pace(boards(sports.LEAGUES)))
-
-
-def _league_banner(name: str, every: int) -> None:
-    bs = boards([name])
-    keep_pace(bs, every)
-    live_now, done, upcoming = sports.split(bs[name].games, n=12, ahead=45)
-    logo = f'<span class="lgo">{img(sports.LOGOS.get(name, ""))}</span>' if sports.LOGOS.get(name) else ""
-    st.markdown(f'<div class="x banner">{logo}<div><b>{esc(name)}</b><span>{len(live_now)} live · {len(done)} recent results · '
-                f'{len(upcoming)} games in the week ahead</span></div></div>', unsafe_allow_html=True)
-
-
-def _league_scores(name: str, every: int) -> None:
-    """Live now, results and the week ahead for one league. Runs again on its own (st.fragment)."""
-    bs = boards([name])
-    keep_pace(bs, every)
-    live_now, done, upcoming = sports.split(bs[name].games, n=12, ahead=45)      # a week of fixtures
-    note = pace_note(bs, every)            # under the first heading, so both columns start level
-    if live_now:
-        heading("Live now")
-        st.markdown(note + "".join(game_card(g) for g in live_now), unsafe_allow_html=True)
-        note = ""
-    heading("Results", "Newest first, with ESPN's recap and the top performers")
-    st.markdown(note + ("".join(game_card(g) for g in done) or '<div class="x box">No recent results.</div>'),
-                unsafe_allow_html=True)
-    heading("Coming up", "The week ahead, by day (Eastern time)")
-    st.markdown(by_day(upcoming) or '<div class="x box">Nothing scheduled in the week ahead.</div>', unsafe_allow_html=True)
 
 
 def sports_page() -> None:
@@ -899,27 +732,38 @@ def sports_page() -> None:
     title("Sports", GUIDE["Sports"][1] + ". Pick a league below, or see them all at once.")
     choice = st.segmented_control("League", [ALL_SPORTS, *sports.LEAGUES], default=ALL_SPORTS,
                                   label_visibility="collapsed") or ALL_SPORTS
+    if not SCORES_ON:
+        st.markdown('<div class="x pace">Scores and league tables are paused for now. Every headline below is from the '
+                    f'last {sports.NEWS_DAYS} days and links to the full story.</div>', unsafe_allow_html=True)
     if choice == ALL_SPORTS:
-        all_sports()
+        if SCORES_ON:
+            scoreboard("all", news={name: news_for_browser(d["news"]) for name, d in overview().items()})
+        else:
+            sports_panels(overview())
         footer()
         return
-    every = pace(boards([choice]))
-    refreshing(_league_banner, every, choice)
     data = league(choice)
-    briefing(f"{choice}: the latest", data["news"][:BRIEF])
+    if data["news"]:
+        briefing(f"{choice}: the latest", data["news"][:BRIEF])
+    else:
+        st.markdown(f'<div class="x box">No {esc(choice)} headlines in the last {sports.NEWS_DAYS} days: the season may be '
+                    f'over or on a break.</div>', unsafe_allow_html=True)
     a, b = st.columns([1.35, 1], gap="large")
     with a:
-        refreshing(_league_scores, every, choice)
+        if SCORES_ON:
+            scoreboard("league", choice)
+        elif data["news"][BRIEF:]:
+            heading(f"More {choice} news")
+            grid(data["news"][BRIEF:BRIEF + 6], cols=1)
     with b:
         if data["quotes"]:
             heading("What people said", "Word for word, with who said it")
             st.markdown("".join(f'<div class="x quote">“{esc(nodash(q))}”<a href="{url(s.url)}" target="_blank"><b>{esc(who)}</b>, '
                                 f'quoted by {esc(s.source)}: {esc(s.title)}</a></div>' for q, who, s in data["quotes"]),
                         unsafe_allow_html=True)
-        for group, rows in data["tables"].items():
-            heading(group)
-            st.markdown(table_html(rows), unsafe_allow_html=True)
-    if data["news"][BRIEF:]:
+        if SCORES_ON and choice not in sports.NO_TABLES:
+            scoreboard("tables", choice)
+    if SCORES_ON and data["news"][BRIEF:]:
         heading(f"More {choice} news")
         grid(data["news"][BRIEF:BRIEF + 6])
     footer()

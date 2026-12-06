@@ -3,7 +3,7 @@
 
 Every outlet here is free to read on its own site, so a click never lands on a paywall: The Guardian
 (open API, free developer key GUARDIAN_API_KEY), NPR, PBS NewsHour, Al Jazeera, DW, ProPublica,
-Ars Technica, Quanta, Aeon, The Conversation, ESPN, and Wikipedia's "In the news" and "On this day".
+Ars Technica, Quanta, Aeon, The Conversation, CBS Sports, BBC Sport, and Wikipedia's "In the news" and "On this day".
 The New York Times' Top Stories (free key NYT_API_KEY) helps rank stories and is marked as paywalled.
 Quizzes, deals and live blogs are left out; celebrity news is capped at three items a day.
 
@@ -39,7 +39,9 @@ FULL_TEXT_LICENCE = {
 # Titles that are noise, not news.
 JUNK = re.compile(r"\b(quiz|crossword|wordle|sudoku|horoscope|puzzle|deals?|discount|gift guide|recipe|shopping|"
                   r"photos? of the (day|week)|what to watch|how to watch|live updates|as it happened|podcast|"
-                  r"newsletter|sponsored|giveaway|coupon|red carpet|outfit|bikini|wardrobe|wait wait|not my job)\b|– live$|- live$|, live$", re.I)
+                  r"newsletter|sponsored|giveaway|coupon|red carpet|outfit|bikini|wardrobe|wait wait|not my job|promo codes?|best bets|"
+                  r"odds, picks|picks, odds|predictions, picks|betting (preview|odds|picks|markets?)|sportsbooks?|parlays?|"
+                  r"Polymarket|Kalshi|DraftKings|FanDuel)\b|– live$|- live$|, live$", re.I)
 
 
 # Negative noise the paper leaves out (the reader's rule): violence and death, crime and arrests, immigration
@@ -255,8 +257,9 @@ RSS = (
     ("The Guardian", "Politics", "https://www.theguardian.com/us-news/rss", True),
     ("The Guardian", "Business & markets", "https://www.theguardian.com/business/rss", True),
     ("The Conversation", "Business & markets", "https://theconversation.com/us/business/articles.atom", False),
-    ("ESPN NBA", "Sports", "https://www.espn.com/espn/rss/nba/news", True),
-    ("ESPN NFL", "Sports", "https://www.espn.com/espn/rss/nfl/news", True),
+    # ESPN's feeds refuse cloud servers (empty replies since December 2026): CBS Sports and BBC Sport answer
+    ("CBS Sports", "Sports", "https://www.cbssports.com/rss/headlines/", True),
+    ("BBC Sport", "Sports", "https://feeds.bbci.co.uk/sport/rss.xml", True),
     ("E! News", "Social", "https://www.eonline.com/syndication/feeds/rssfeeds/topstories.xml", True),
 )
 _NS = {"atom": "http://www.w3.org/2005/Atom", "media": "http://search.yahoo.com/mrss/",
