@@ -252,7 +252,7 @@ RSS = (
     ("The Conversation", "Entertainment", "https://theconversation.com/us/arts/articles.atom", False),
     ("Smithsonian", "Entertainment", "https://www.smithsonianmag.com/rss/arts-culture/", False),
     ("Literary Hub", "Entertainment", "https://lithub.com/feed/", False),
-    ("Hyperallergic", "Entertainment", "https://hyperallergic.com/feed/", False),
+    ("Hyperallergic", "Entertainment", "https://hyperallergic.com/latest/rss/", False),     # moved from /feed/ (404, found by press/health.py 2026-12-06)
     ("Open Culture", "Entertainment", "https://www.openculture.com/feed", False),
     # the Guardian's own free feeds (no key): its API adds full text when a key is set; copies merge by address
     ("The Guardian", "Science & health", "https://www.theguardian.com/science/rss", True),
