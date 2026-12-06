@@ -20,6 +20,8 @@ from press.feeds import Story, _get, _key, parse_feed
 
 CBS = "https://www.cbssports.com/rss/headlines/{}/"
 BBC = "https://feeds.bbci.co.uk/sport/{}/rss.xml"
+SPAIN = (r"\b(Spain|Spanish|La ?Liga|Real Madrid|Barcelona|Barça|Atl[eé]tico|Sevilla|Villarreal|Betis|Athletic Club|"
+         r"Real Sociedad|Valencia|Girona|Mbapp[eé]|Yamal|Flick|Simeone)\b")
 LEAGUES = {
     # name: (ESPN path, kind, headline feeds as (outlet, address, only titles matching), Guardian tag)
     "NBA": ("basketball/nba", "us", [("CBS Sports", CBS.format("nba"), None)], "sport/nba"),
@@ -30,11 +32,10 @@ LEAGUES = {
                                  ("NBC Sports", "https://www.nbcsports.com/nhl.rss", None)], "sport/nhl"),   # stale and mostly picks
     "Premier League": ("soccer/eng.1", "soccer", [("BBC Sport", BBC.format("football/premier-league"), None)],
                        "football/premierleague"),
-    "LaLiga": ("soccer/esp.1", "soccer", [("BBC Sport", BBC.format("football/european"),
-                                           r"\b(Spain|Spanish|La ?Liga|Real Madrid|Barcelona|Barça|Atl[eé]tico|Sevilla|"
-                                           r"Villarreal|Betis|Athletic Club|Real Sociedad|Valencia|Girona)\b")],
-               "football/laligafootball"),
-    "Champions League": ("soccer/uefa.champions", "soccer", [("BBC Sport", BBC.format("football/champions-league"), None)],
+    "LaLiga": ("soccer/esp.1", "soccer", [("BBC Sport", BBC.format("football/european"), SPAIN),
+                                          ("CBS Sports", CBS.format("soccer"), SPAIN)], "football/laligafootball"),
+    "Champions League": ("soccer/uefa.champions", "soccer", [("BBC Sport", BBC.format("football/champions-league"), None),
+                                                             ("CBS Sports", CBS.format("soccer"), r"\b(Champions League|UCL)\b")],
                          "football/championsleague"),
     "MLS": ("soccer/usa.1", "soccer", [("CBS Sports", CBS.format("soccer"), r"\b(MLS|Major League Soccer)\b")], "football/mls"),
     "Tennis": ("tennis/atp", "tennis", [("BBC Sport", BBC.format("tennis"), None)], "sport/tennis"),
