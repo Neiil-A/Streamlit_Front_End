@@ -48,6 +48,7 @@ NAV_SECTIONS = [s for s in SECTIONS if s not in ("Sports", "Social")]
 BRIEF = 5
 ALL_SPORTS = "All sports"
 PAGES: dict = {}
+health.ensure()                         # the health file exists from the start (press/health.py)
 SCORES_DIR = ROOT / "press" / "scores_component"
 # Scores and tables are drawn by the reader's browser from ESPN (press/scores_component): ESPN blocks cloud servers but
 # lets web pages read its scoreboard. The owner chose this on 2026-12-06, with failures reported back (press/health.py).

@@ -71,3 +71,46 @@ def _save() -> None:
     tmp = FILE.with_suffix(".tmp")
     tmp.write_text(json.dumps(_state, indent=1, sort_keys=True))
     tmp.replace(FILE)
+
+
+def ensure() -> None:
+    """Create the health file if there is none yet, so it can be read before anyone has opened the paper."""
+    try:
+        if not FILE.exists():
+            with _lock:
+                _state.setdefault("sources", {})
+                _save()
+    except Exception:
+        pass
+
+
+def check() -> str:
+    """Read every headline source once, as the paper would, and record each (run hourly on the paper's server by
+    press-health.timer, so a source that stops answering is noticed even when no one is reading). The Guardian and
+    New York Times APIs are left out: their free keys have small daily allowances, and the paper uses them itself."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from press import feeds, sports
+
+    jobs = [lambda f=f, lg=lg: sports._feed(*f, 8, lg) for lg, (_, _, fs, _) in sports.LEAGUES.items() for f in fs]
+    jobs += [lambda row=row: _rss(feeds, row) for row in feeds.RSS]
+    with ThreadPoolExecutor(8) as pool:
+        list(pool.map(lambda job: job(), jobs))
+    s = _state.get("sources") or {}
+    failing = sorted(n for n, v in s.items() if v.get("fail") and (not v.get("ok") or v["fail"] > v["ok"]))
+    with _lock:
+        _save()
+    return f"{len(jobs)} sources read; failing: {', '.join(failing) or 'none'}"
+
+
+def _rss(feeds, row) -> None:
+    source, section, url, ordered = row
+    try:
+        feeds.parse_feed(feeds._get(url).text, source, section, ordered)
+        note(f"{source} ({section})", True)
+    except Exception as exc:
+        note(f"{source} ({section})", False, f"{type(exc).__name__}: {exc}")
+
+
+if __name__ == "__main__":
+    print(check())
