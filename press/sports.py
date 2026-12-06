@@ -15,6 +15,7 @@ import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
+from press import health
 from press.edition import _words, same_story
 from press.feeds import Story, _get, _key, parse_feed
 
@@ -95,10 +96,12 @@ def quotes(stories: list[Story], n: int = 4) -> list[tuple[str, str, Story]]:
 
 
 
-def _feed(outlet: str, address: str, only: str | None, n: int) -> list[Story]:
+def _feed(outlet: str, address: str, only: str | None, n: int, league: str = "") -> list[Story]:
     try:
         stories = parse_feed(_get(address).text, outlet, "Sports", True, limit=40 if only else n)
-    except Exception:
+        health.note(f"{outlet} ({league or 'sports'})", True)
+    except Exception as exc:
+        health.note(f"{outlet} ({league or 'sports'})", False, f"{type(exc).__name__}: {exc}")
         return []
     return [s for s in stories if not only or re.search(only, s.title, re.I)][:n]
 
@@ -122,7 +125,7 @@ def news(league: str, n: int = 8, now: datetime | None = None) -> list[Story]:
     left out: there is no telling how old they are."""
     _, _, feeds, tag = LEAGUES[league]
     now = now or datetime.now(timezone.utc)
-    jobs = [lambda f=f: _feed(*f, n) for f in feeds] + [lambda: _guardian(tag, n)]
+    jobs = [lambda f=f: _feed(*f, n, league) for f in feeds] + [lambda: _guardian(tag, n)]
     with ThreadPoolExecutor(len(jobs)) as pool:
         stories = [s for batch in pool.map(lambda job: job(), jobs) for s in batch]
     return newest(stories, now, n)

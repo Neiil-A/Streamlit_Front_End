@@ -32,7 +32,7 @@ import streamlit as st
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))   # so `press` imports when run as a script
 
-from press import sports  # noqa: E402
+from press import health, sports  # noqa: E402
 from press.edition import Edition, build, outlets  # noqa: E402
 from press.feeds import FULL_TEXT_LICENCE, PAYWALLED, SECTIONS, Story, nodash, sentences  # noqa: E402
 from press.lock import matches  # noqa: E402
@@ -48,11 +48,11 @@ NAV_SECTIONS = [s for s in SECTIONS if s not in ("Sports", "Social")]
 BRIEF = 5
 ALL_SPORTS = "All sports"
 PAGES: dict = {}
-SCORES_JS = ROOT / "press" / "scores.js"
-# Scores and tables are drawn by the reader's browser from ESPN (press/scores.js) only when PRESS_SCORES=browser:
-# ESPN blocks cloud servers, and whether to read its unofficial API from readers' browsers instead is the owner's
-# call (asked 2026-12-06). Off: the sports page shows headlines and quotes only.
-SCORES_ON = __import__("os").environ.get("PRESS_SCORES", "") == "browser" and SCORES_JS.exists()
+SCORES_DIR = ROOT / "press" / "scores_component"
+# Scores and tables are drawn by the reader's browser from ESPN (press/scores_component): ESPN blocks cloud servers but
+# lets web pages read its scoreboard. The owner chose this on 2026-12-06, with failures reported back (press/health.py).
+# PRESS_SCORES=off turns it off: the sports page then shows headlines and quotes only.
+SCORES_ON = SCORES_DIR.exists() and __import__("os").environ.get("PRESS_SCORES", "on") != "off"
 MADE_BY = "Neiil built and developed for critical economy insights"
 GUIDE = {   # what each page has, shown on the front page and under each page's title
     "Front page": ("", "Today's top stories, the economy in plain words, and what's coming up in the weeks ahead"),
@@ -695,12 +695,16 @@ html, body { margin: 0; padding: 0; background: var(--bg); }
 
 def scoreboard(mode: str, league: str = "", news: dict | None = None) -> None:
     """Scores, results, fixtures ("all" or "league") or league tables ("tables"), drawn by the reader's browser from
-    ESPN's public scoreboard API (press/scores.js), in a frame that grows with what it shows. The server never
-    reads ESPN: ESPN refuses cloud servers but lets any web page read its scoreboard."""
+    ESPN's public scoreboard API (press/scores_component), sized to what it shows. The browser reports whether ESPN
+    answered; each new report goes to the paper's health file, so a failure gets noticed."""
+    import streamlit.components.v1 as components
+
+    board = components.declare_component("scoreboard", path=str(SCORES_DIR))
     cfg = {"mode": mode, "league": league, "leagues": sports.browser_config(), "news": news or {}}
-    data = json.dumps(cfg, ensure_ascii=False).replace("</", "<\\/")
-    st.iframe(f'{CSS}{FRAME_CSS}<div id="scores" class="x"></div><script>window.SCORES_CONFIG = {data};</script>'
-              f'<script>{SCORES_JS.read_text()}</script>', height="content")
+    seen = board(config=cfg, css=CSS + FRAME_CSS, key=f"scores-{mode}-{league}", default=None)
+    if isinstance(seen, dict) and st.session_state.get(f"_espn-{mode}-{league}") != seen.get("at"):
+        st.session_state[f"_espn-{mode}-{league}"] = seen.get("at")
+        health.espn(seen)
 
 
 def news_for_browser(stories: list[Story]) -> list[dict]:

@@ -26,6 +26,8 @@ from email.utils import parsedate_to_datetime
 
 import requests
 
+from press import health
+
 UA = {"User-Agent": "Mozilla/5.0 (personal news reader; non-commercial)"}
 TIMEOUT = 15
 SECTIONS = ("World", "Politics", "Business & markets", "Technology", "Science & health", "Ideas", "Entertainment",
@@ -54,7 +56,8 @@ GRIM = re.compile(
     r"immigration (raids?|agents?|enforcement|crackdown|arrests?|officers?|sweeps?)|border patrol|police|manhunt|"
     r"suspects?|charged with|sentenced|jail(ed)?|prison(s|er|ers)?|convicted|rape[sd]?|sexual (assault|abuse)|"
     r"child abuse|kidnap(ped|ping|pings)?|hostages?|terror(ist|ists|ism)?|bombings?|suicide|overdoses?|"
-    r"carjack(ing)?|robbery|assault(s|ed)?|violen(ce|t)|hate crimes?|abuse(?! of power)|abused|abusive)\b", re.I)
+    r"carjack(ing)?|robbery|assault(s|ed)?|violen(ce|t)|hate crimes?|abuse(?! of power)|abused|abusive|"
+    r"execut(ion|ions|ed) (of|by)|firing squad|death penalty|death row|lethal injection|shooters?)\b", re.I)
 GRIM_CASE = re.compile(r"\bICE\b|Immigration and Customs Enforcement")
 
 
@@ -322,8 +325,11 @@ def rss_stories() -> list[Story]:
     def one(row):
         source, section, url, ordered = row
         try:
-            return parse_feed(_get(url).text, source, section, ordered)
-        except Exception:
+            got = parse_feed(_get(url).text, source, section, ordered)
+            health.note(f"{source} ({section})", True)
+            return got
+        except Exception as exc:
+            health.note(f"{source} ({section})", False, f"{type(exc).__name__}: {exc}")
             return []
 
     with ThreadPoolExecutor(12) as pool:
@@ -396,8 +402,11 @@ def guardian_stories() -> list[Story]:
         try:
             body = _get(f"{GUARDIAN}/search", **params, **fields).json()["response"]
             out += [_guardian_story(r, section) for r in body.get("results", [])]
-        except Exception:
+        except Exception as exc:
+            health.note("The Guardian API", False, f"{type(exc).__name__}: {exc}")
             continue
+    if out:
+        health.note("The Guardian API", True)
     return [s for s in out if s and s.title]
 
 
@@ -425,8 +434,11 @@ def nyt_stories() -> list[Story]:
                                      _when(r.get("published_date", "")),
                                      media.get("superJumbo") or media.get("threeByTwoSmallAt2X") or "",
                                      pick=name == "home", rank=i))
-        except Exception:
+        except Exception as exc:
+            health.note("The New York Times API", False, f"{type(exc).__name__}: {exc}")
             continue
+    if out:
+        health.note("The New York Times API", True)
     return [s for s in out if s.url]
 
 
