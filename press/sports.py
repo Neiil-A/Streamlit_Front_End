@@ -26,7 +26,8 @@ LEAGUES = {
     "NFL": ("football/nfl", "us", [("CBS Sports", CBS.format("nfl"), None)], "sport/nfl"),
     "College football": ("football/college-football", "us", [("CBS Sports", CBS.format("college-football"), None)],
                          "sport/college-football"),
-    "NHL": ("hockey/nhl", "us", [("CBS Sports", CBS.format("nhl"), None)], "sport/nhl"),
+    "NHL": ("hockey/nhl", "us", [("Sportsnet", "https://www.sportsnet.ca/hockey/nhl/feed/", None),      # CBS's NHL feed is
+                                 ("NBC Sports", "https://www.nbcsports.com/nhl.rss", None)], "sport/nhl"),   # stale and mostly picks
     "Premier League": ("soccer/eng.1", "soccer", [("BBC Sport", BBC.format("football/premier-league"), None)],
                        "football/premierleague"),
     "LaLiga": ("soccer/esp.1", "soccer", [("BBC Sport", BBC.format("football/european"),
