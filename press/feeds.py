@@ -260,11 +260,28 @@ RSS = (
     ("The Guardian", "Politics", "https://www.theguardian.com/us-news/rss", True),
     ("The Guardian", "Business & markets", "https://www.theguardian.com/business/rss", True),
     ("The Conversation", "Business & markets", "https://theconversation.com/us/business/articles.atom", False),
+    ("Alpaca", "Business & markets", "https://alpaca.markets/blog/rss/", False),      # only posts alpaca_post() keeps
     # ESPN's feeds refuse cloud servers (empty replies since December 2026): CBS Sports and BBC Sport answer
     ("CBS Sports", "Sports", "https://www.cbssports.com/rss/headlines/", True),
     ("BBC Sport", "Sports", "https://feeds.bbci.co.uk/sport/rss.xml", True),
     ("E! News", "Social", "https://www.eonline.com/syndication/feeds/rssfeeds/topstories.xml", True),
 )
+ALPACA_BLOG = "https://alpaca.markets/blog/rss/"
+# The broker's own news about how US stocks and options trade: hours, options, market data, fees, paper trading
+# (user 2026-12-11, after the Dec 6 overnight session: "add alpaca's blog"). Its blog is mostly partners' launches
+# ("Groww launches US stocks ... with Alpaca") and memberships, which are left out.
+ALPACA_RULES = re.compile(r"\b(23/5|24/5|overnight|extended[- ]hours|trading hours|market hours|holidays?|options?|"
+                          r"market data|data feeds?|paper trading|Trading API|fees?|pricing|commissions?|margin|"
+                          r"settlement|T\+1|deprecat\w*|sunset\w*|maintenance|outages?|incidents?|pattern day|"
+                          r"short[- ]sell\w*|fractional)\b", re.I)
+ALPACA_PARTNER = re.compile(r"\b(joins|partners? with|powered by|with Alpaca)\b", re.I)
+
+
+def alpaca_post(title: str) -> bool:
+    """One of Alpaca's own announcements about trading (kept), not a partner's launch or a membership."""
+    return bool(ALPACA_RULES.search(title)) and not ALPACA_PARTNER.search(title)
+
+
 _NS = {"atom": "http://www.w3.org/2005/Atom", "media": "http://search.yahoo.com/mrss/",
        "content": "http://purl.org/rss/1.0/modules/content/", "dc": "http://purl.org/dc/elements/1.1/",
        "rss1": "http://purl.org/rss/1.0/"}
@@ -326,6 +343,8 @@ def rss_stories() -> list[Story]:
         source, section, url, ordered = row
         try:
             got = parse_feed(_get(url).text, source, section, ordered)
+            if url == ALPACA_BLOG:
+                got = [st for st in got if alpaca_post(st.title)]
             health.note(f"{source} ({section})", True)
             return got
         except Exception as exc:
